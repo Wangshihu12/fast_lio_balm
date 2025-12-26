@@ -997,66 +997,107 @@ int main(int argc, char** argv)
             t0 = omp_get_wtime();
 
 #ifdef EN_GTSAM
+            // 检查IMU参数是否已经初始化，如果没有且IMU数据不为空，则进行初始化
             if(!init_imu_param && !Measures.imu.empty())
             {
+                // 初始化均值向量和方差向量
                 Eigen::Vector3d mean = Eigen::Vector3d::Zero();
                 Eigen::Vector3d var = Eigen::Vector3d::Zero();
                 Eigen::Vector3d sq_sum = Eigen::Vector3d::Zero();
-                // for(auto it = data_buffer.begin(); it != data_buffer.end(); ++it)
+                
+                // 获取IMU数据的大小
                 int imu_size = Measures.imu.size();
+                
+                // 遍历IMU数据，计算角速度的均值和方差
                 for(int i = 0; i < Measures.imu.size(); ++i)
                 {
+                    // 提取角速度数据
                     Eigen::Vector3d raw_gyro(Measures.imu[i]->angular_velocity.x,
-                                             Measures.imu[i]->angular_velocity.y,
-                                             Measures.imu[i]->angular_velocity.z);
+                                            Measures.imu[i]->angular_velocity.y,
+                                            Measures.imu[i]->angular_velocity.z);
+                    
+                    // 累加角速度数据
                     mean += raw_gyro;
+                    
+                    // 累加角速度的平方
                     Eigen::Vector3d sq_x = raw_gyro.array() * raw_gyro.array();
                     sq_sum += sq_x;
                 }
+                
+                // 计算均值
                 mean /= imu_size;
+                
+                // 计算平方的均值
                 sq_sum /= imu_size;
                 Eigen::Vector3d sq_mean = mean.array() * mean.array();
+                
+                // 计算方差
                 var = sq_sum - sq_mean;
                 var.array() = var.array().sqrt();
+                
+                // 标记IMU参数已初始化
                 init_imu_param = true;
+                
+                // 初始化加速度计和陀螺仪的偏置
                 Eigen::Vector3d imu_accl_bias = Eigen::Vector3d::Zero();
                 Eigen::Vector3d imu_gyro_bias = mean;
+                
+                // 输出陀螺仪的偏置
                 std::cout << "########## The Gyro bias:" << imu_gyro_bias.transpose() << std::endl;
+                
+                // 设置初始位姿和速度
                 gtsam::Pose3 prior_pose(gtsam::Rot3(state_point.rot), state_point.pos);
                 Eigen::Vector3d prior_velocity = Eigen::Vector3d::Zero();
-
+                
+                // 更新先前的状态
                 prev_state = gtsam::NavState(prior_pose, prior_velocity);
+                
+                // 创建IMU预积分的偏置
                 auto imu_bias = gtsam::imuBias::ConstantBias(imu_accl_bias, imu_gyro_bias);
                 preintegrated = std::make_shared<gtsam::PreintegratedImuMeasurements>(imu_params, imu_bias);
-
+                
+                // 将初始值插入到因子图中
                 initial_values.insert(X(correction_count), prior_pose);
                 initial_values.insert(V(correction_count), prior_velocity);
                 initial_values.insert(B(correction_count), imu_bias);
-
+                
+                // 添加先验因子到因子图中
                 graph->addPrior(X(correction_count), prior_pose, pose_noise_model);
                 graph->addPrior(V(correction_count), prior_velocity, velocity_noise_model);
                 graph->addPrior(B(correction_count), imu_bias, bias_noise_model);
-
+                
+                // 更新先前的偏置
                 prev_bias = imu_bias;
-
+                
+                // 更新最后一个IMU时间戳
                 last_imu_timestamp = Measures.imu.back()->header.stamp.toSec();
             }
+            // 如果IMU参数已经初始化，则进行IMU数据的预积分
             else if(init_imu_param)
             {
+                // 遍历IMU数据
                 for(int i = 0; i < Measures.imu.size(); ++i)
                 {
+                    // 提取角速度和线性加速度数据
                     Eigen::Vector3d m_gyro(Measures.imu[i]->angular_velocity.x,
-                                           Measures.imu[i]->angular_velocity.y,
-                                           Measures.imu[i]->angular_velocity.z);
+                                        Measures.imu[i]->angular_velocity.y,
+                                        Measures.imu[i]->angular_velocity.z);
                     Eigen::Vector3d m_accl(Measures.imu[i]->linear_acceleration.x,
-                                           Measures.imu[i]->linear_acceleration.y,
-                                           Measures.imu[i]->linear_acceleration.z);
+                                        Measures.imu[i]->linear_acceleration.y,
+                                        Measures.imu[i]->linear_acceleration.z);
+                    
+                    // 计算时间间隔
                     double dt = Measures.imu[i]->header.stamp.toSec() - last_imu_timestamp;
                     last_imu_timestamp = Measures.imu[i]->header.stamp.toSec();
-                    // std::cout << "IMU preintegrated dt:" << dt * 1000 << "ms.\n";
+                    
+                    // 对IMU数据进行预积分
                     preintegrated->integrateMeasurement(m_accl, m_gyro, dt);
                 }
+                
+                // 更新校正计数
                 correction_count++;
+                
+                // 输出预积分的计数
                 std::cout << "IMU preintegrated : " << correction_count << std::endl;
             }
 
